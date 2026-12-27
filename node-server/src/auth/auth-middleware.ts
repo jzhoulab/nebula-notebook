@@ -9,7 +9,7 @@
  * Every other /api/auth/passkeys/* route (enroll, list, delete) needs a session.
  */
 
-import { FastifyRequest, FastifyReply } from 'fastify';
+import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { IncomingMessage } from 'http';
 import { parse as parseUrl } from 'url';
 import { timingSafeEqual } from 'crypto';
@@ -159,16 +159,29 @@ export function isPublicRoute(pathname: string): boolean {
 }
 
 /**
+ * Whether this request needs no credential. Judged on the route the router
+ * MATCHED as well as on the raw URL, and both must be public: the router
+ * percent-decodes the path and accepts absolute-form targets, so
+ * "/%61pi/fs/read" and "GET http://host/api/fs/read" both reach
+ * /api/fs/read while their raw text does not start with "/api/". No matched
+ * route (the 404 handler) leaves only the raw URL to judge.
+ */
+function isPublicRequest(request: FastifyRequest): boolean {
+  const matched = request.routeOptions?.url;
+  return isPublicRoute(rawPathname(request)) && (matched === undefined || isPublicRoute(matched));
+}
+
+function rawPathname(request: FastifyRequest): string {
+  return request.url.split('?')[0];
+}
+
+/**
  * Fastify onRequest hook for authentication
  */
 export async function authMiddleware(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-  // Reconstruct the full pathname including the prefix
-  // Fastify strips the prefix when registering under /api, so we need the raw URL
-  const pathname = request.url.split('?')[0];
-
   if (isClientMode()) {
     // Allow public routes regardless
-    if (isPublicRoute(pathname)) {
+    if (isPublicRequest(request)) {
       return;
     }
     if (!getClusterSecret()) {
@@ -186,7 +199,7 @@ export async function authMiddleware(request: FastifyRequest, reply: FastifyRepl
     return;
   }
 
-  if (isClusterRoute(pathname) && hasValidClusterSecret(request)) {
+  if (isClusterRoute(request.routeOptions?.url ?? rawPathname(request)) && hasValidClusterSecret(request)) {
     return;
   }
 
@@ -195,7 +208,7 @@ export async function authMiddleware(request: FastifyRequest, reply: FastifyRepl
   }
 
   // Allow public routes
-  if (isPublicRoute(pathname)) {
+  if (isPublicRequest(request)) {
     return;
   }
 
@@ -341,4 +354,12 @@ export function authWebSocketMiddleware(request: IncomingMessage): boolean {
   }
 
   return true;
+}
+
+/**
+ * Install the login gate. Call this BEFORE registering any route plugin:
+ * Fastify gives a plugin only the hooks that exist when it is registered.
+ */
+export function installAuthGate(fastify: FastifyInstance): void {
+  fastify.addHook('onRequest', authMiddleware);
 }

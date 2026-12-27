@@ -49,8 +49,8 @@ import type { LaunchContext } from './scheduler/job-template';
 import { archOverridesFromEnv } from './scheduler/arch';
 
 // Import auth
-import { authService, authMiddleware, authWebSocketMiddleware } from './auth';
-import { isPublicRoute } from './auth/auth-middleware';
+import { authService, authWebSocketMiddleware } from './auth';
+import { installAuthGate } from './auth/auth-middleware';
 import { fsService } from './fs/fs-service';
 import { getUpdateInfo, startUpdateChecker } from './update-check';
 import { getEnvironment } from './environment';
@@ -340,6 +340,11 @@ async function createApp(): Promise<FastifyInstance> {
     }
   });
 
+  // Login gate, installed before ANY route so every one of them is covered.
+  // What is public (health, ready, login endpoints, the static UI) is decided
+  // in one place: isPublicRoute(), applied to the route the router matched.
+  installAuthGate(fastify);
+
   // Health check endpoints (public - no auth required)
   fastify.get('/api/health', async (_request: FastifyRequest, reply: FastifyReply) => {
     // Use configured root directory (from .nebula-config.json or fallback to cwd)
@@ -367,19 +372,6 @@ async function createApp(): Promise<FastifyInstance> {
   // Auth routes. Login endpoints are public; passkey management
   // (enroll/list/delete) lives under the same prefix but needs a session.
   await fastify.register(authRoutes, { prefix: '/api' });
-
-  // Auth middleware - protect all other API routes
-  // Applied as an onRequest hook for /api/* routes (excluding public ones).
-  // The public list (health, ready, TOTP + passkey login) and the non-API
-  // static paths are decided in one place: isPublicRoute().
-  fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    const pathname = request.url.split('?')[0];
-    if (isPublicRoute(pathname)) {
-      return;
-    }
-    // Apply auth middleware
-    await authMiddleware(request, reply);
-  });
 
   // API routes (protected)
   await fastify.register(kernelRoutes, { prefix: '/api' });

@@ -90,7 +90,7 @@ vi.mock('@simplewebauthn/server', () => ({
 
 import authRoutes, { parseTrusted } from '../routes/auth';
 import { authService, LONG_SESSION_DAYS, SHORT_SESSION_HOURS } from '../auth/auth-service';
-import { authMiddleware, isPublicRoute } from '../auth/auth-middleware';
+import { installAuthGate } from '../auth/auth-middleware';
 import { loadPasskeyStore, passkeysFilePath } from '../auth/passkeys';
 
 const HOST = 'localhost:3457';
@@ -107,12 +107,8 @@ describe('passkey routes', () => {
 
   beforeAll(async () => {
     app = Fastify();
+    installAuthGate(app);
     await app.register(authRoutes, { prefix: '/api' });
-    app.addHook('onRequest', async (request, reply) => {
-      const pathname = request.url.split('?')[0];
-      if (isPublicRoute(pathname)) return;
-      await authMiddleware(request, reply);
-    });
     // a protected non-auth route, to prove the hook still guards the rest
     app.get('/api/protected', async () => ({ ok: true }));
     await app.ready();
